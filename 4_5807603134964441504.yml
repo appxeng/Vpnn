@@ -1,0 +1,90 @@
+# Builds the "too" APK. Upload the project to the repository either as a ZIP file
+# (any file name) or as plain files, then wait for this workflow to finish.
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # needed to know which ZIP is the newest
+
+      - name: Find the project (ZIP with any name, or plain files)
+        run: |
+          set -euo pipefail
+
+          # Prints the first folder under $1 that holds the Android project.
+          find_project() {
+            find "$1" \( -name .git -o -name __MACOSX \) -prune -o \
+                 -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print |
+              while IFS= read -r file; do
+                dir="$(dirname "$file")"
+                if [ -d "$dir/app" ]; then echo "$dir"; fi
+              done | awk 'NR == 1'
+          }
+
+          # All ZIP files, newest commit first.
+          find . -name .git -prune -o -type f -iname '*.zip' -print |
+            while IFS= read -r zip; do
+              printf '%s\t%s\n' "$(git --literal-pathspecs log -1 --format=%ct -- "$zip")" "$zip"
+            done | sort -t "$(printf '\t')" -k1,1nr -k2,2Vr > "$RUNNER_TEMP/zips.txt"
+
+          project=""
+          number=0
+          while IFS="$(printf '\t')" read -r _ zip; do
+            number=$((number + 1))
+            target="$RUNNER_TEMP/unzipped/$number"
+            mkdir -p "$target"
+            if ! unzip -q -o "$zip" -d "$target" < /dev/null; then
+              echo "::warning::Could not open $zip"
+              continue
+            fi
+            project="$(find_project "$target")"
+            if [ -n "$project" ]; then
+              echo "Building from ZIP file: $zip"
+              break
+            fi
+            echo "::warning::No Android project inside $zip"
+          done < "$RUNNER_TEMP/zips.txt"
+
+          if [ -z "$project" ]; then
+            project="$(find_project .)"
+            if [ -n "$project" ]; then echo "Building from the files in: $project"; fi
+          fi
+          if [ -z "$project" ]; then
+            echo "::error::No project found. Upload the project ZIP file to the repository."
+            exit 1
+          fi
+          echo "PROJECT=$(realpath "$project")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+
+      - name: Download Xray core
+        run: |
+          mkdir -p "$PROJECT/app/libs"
+          curl -fL --retry 3 -o "$PROJECT/app/libs/libv2ray.aar" \
+            https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.10.31/libv2ray.aar
+
+      - name: Build
+        run: gradle -p "$PROJECT" :app:assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: too-vpn-apk
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
