@@ -81,12 +81,10 @@ jobs:
             https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.10.31/libv2ray.aar
 
       - name: Build
-        run: gradle -p "$PROJECT" :app:assembleDebug :vpn:assembleDebug --no-daemon --stacktrace
+        run: gradle -p "$PROJECT" :app:assembleDebug --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@v7
         with:
-          name: too-apk
-          path: |
-            ${{ env.PROJECT }}/app/build/outputs/apk/debug/*.apk
-            ${{ env.PROJECT }}/vpn/build/outputs/apk/debug/*.apk
+          name: too-vpn-apk
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
